@@ -234,6 +234,8 @@ input.title::placeholder{color:var(--txt-3)}
 .tab[aria-selected="true"]{color:var(--accent)}
 .tab .badge{position:absolute;margin-left:22px;margin-top:-2px;background:var(--crit);color:#fff;font-size:10px;font-weight:700;border-radius:99px;padding:1px 5px}
 @media (min-width:700px){.money{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.btn.pdf-ready,.btn.primary.pdf-ready{background:var(--good)!important;border-color:var(--good)!important;color:var(--bg)!important;font-weight:600;box-shadow:0 0 0 4px var(--good-soft)!important;animation:pdfpulse 1.1s ease-out 3}
+@keyframes pdfpulse{0%{box-shadow:0 0 0 0 var(--good-soft)}70%{box-shadow:0 0 0 14px rgba(26,135,88,0)}100%{box-shadow:0 0 0 4px var(--good-soft)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* ===== Liquid glass · перламутр ===== */
@@ -1307,23 +1309,33 @@ function buildReport(){
    откуда его можно переслать. В браузере сервер отдаёт сам файл — его можно «Поделиться» или «Скачать».
    Старый сервер (v6) не умеет ни того ни другого — тогда, как раньше, открывается ссылка на Диск. */
 const pdfWant=()=>TGA?{send:1}:{b64:1};
-function pdfGot(r,savedMsg,again){
+const PDFF=new WeakMap();
+function pdfGot(r,savedMsg,again,btn){
   if(r.sent){toast('PDF отправлен вам в чат с ботом — оттуда его можно переслать или сохранить.',SY.bot?'Открыть чат':'',()=>openUrl('https://t.me/'+SY.bot));return;}
   if(TGA&&r.sendErr==='no_chat'&&r.id&&!again&&TGA.requestWriteAccess){
     TGA.requestWriteAccess(ok=>{if(!ok){openUrl(r.url);toast('Без разрешения бот не может прислать файл. Открываю PDF на Google Диске.');return;}
-      api('pdf_send',{id:r.id,send:1}).then(r2=>pdfGot(r2,savedMsg,true)).catch(()=>{openUrl(r.url);toast(savedMsg);});});return;}
+      api('pdf_send',{id:r.id,send:1}).then(r2=>pdfGot(r2,savedMsg,true,btn)).catch(()=>{openUrl(r.url);toast(savedMsg);});});return;}
   if(r.data){let f;try{const b=atob(r.data),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);f=new File([u],r.name||'Свадьба.pdf',{type:'application/pdf'});}catch(e){}
-    if(f){const sh=!!(navigator.canShare&&navigator.canShare({files:[f]}));toast('PDF готов.',sh?'Поделиться':'Скачать',()=>pdfOut(f,sh));return;}}
+    if(f){const sh=!!(navigator.canShare&&navigator.canShare({files:[f]}))||(IOS&&!!navigator.share);
+      if(btn&&btn.isConnected){PDFF.set(btn,{f,sh,url:r.url});btn.dataset.ready='1';btn.disabled=false;btn.classList.add('pdf-ready');btn.textContent=sh?'Поделиться PDF':'Сохранить PDF';toast(sh?'PDF готов — нажмите «Поделиться PDF».':'PDF готов — нажмите «Сохранить PDF».');return;}
+      toast('PDF готов.',sh?'Поделиться':'Скачать',()=>pdfOut(f,sh,r.url));return;}}
   if(r.url)openUrl(r.url);toast(savedMsg);}
-function pdfOut(f,sh){
-  const dl=()=>{const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);};
-  if(sh)navigator.share({files:[f],title:f.name}).catch(e=>{if(!e||e.name!=='AbortError')dl();});else dl();}
+/* iPhone/iPad и ярлык «на экране Домой»: файл нельзя открывать в окне приложения — там нет кнопки «Назад».
+   Поэтому там всегда «Поделиться», а если не вышло — PDF открывается отдельным окном с кнопкой «Готово». */
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const STANDALONE_PDF=()=>!!(navigator.standalone||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
+function pdfOut(f,sh,url){
+  const outside=()=>{if(url){const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove();}
+    else toast('Не получилось поделиться. PDF сохранён на Google Диске в папке «Свадьба — резервные копии».');};
+  const dl=()=>{if(IOS||STANDALONE_PDF())return outside();
+    const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);};
+  if(sh&&navigator.share)navigator.share({files:[f],title:f.name}).catch(e=>{if(!e||e.name!=='AbortError')dl();});else dl();}
 function exportPDF(btn){
   const html=buildReport();const nm='Свадьба '+[st.cfg.n1,st.cfg.n2].filter(Boolean).join(' и ');
-  if(SY.ready&&SY.owner){if(btn){btn.disabled=true;btn.dataset.lbl=btn.textContent;btn.textContent='Готовлю PDF…';}
-    api('pdf',Object.assign({html,name:nm},pdfWant())).then(r=>pdfGot(r,'PDF готов и сохранён на Google Диске в папке «Свадьба — резервные копии».'))
+  if(SY.ready&&SY.owner){if(btn){btn.disabled=true;btn.dataset.lbl=btn.innerHTML;btn.textContent='Готовлю PDF…';}
+    api('pdf',Object.assign({html,name:nm},pdfWant())).then(r=>pdfGot(r,'PDF готов и сохранён на Google Диске в папке «Свадьба — резервные копии».',false,btn))
       .catch(e=>toast(e.code==='bad_op'?'Обновите скрипт на Google, чтобы сделать PDF.':'Не получилось сделать PDF, проверьте интернет.'))
-      .finally(()=>{if(btn){btn.disabled=false;btn.textContent=btn.dataset.lbl;}});return;}
+      .finally(()=>{if(btn&&!btn.dataset.ready){btn.disabled=false;btn.innerHTML=btn.dataset.lbl;}});return;}
   if(!TGA){const w=window.open('','_blank');if(w){w.document.write(html.replace('</body>','<script>setTimeout(()=>print(),400)<\/script></body>'));w.document.close();return;}}
   toast('PDF можно сделать после подключения общего доступа.');}
 
@@ -1394,8 +1406,9 @@ document.addEventListener('click',e=>{
     else if(a==='pvexit'){PV='';setRole(SY.role);render();toast('Вы снова организатор.');}
     else if(a==='trash')openTrash();
     else if(a==='changelog')openLog();
+    else if((a==='pdfall'||a==='logpdf')&&el.dataset.ready&&PDFF.has(el)){const o=PDFF.get(el);pdfOut(o.f,o.sh,o.url);}
     else if(a==='pdfall')exportPDF(el);
-    else if(a==='logpdf'){el.disabled=true;el.textContent='Готовлю PDF…';api('report_pdf',pdfWant()).then(r=>{el.disabled=false;el.textContent='Скачать PDF';pdfGot(r,'PDF сохранён на Google Диске в папке с резервными копиями.');}).catch(()=>{el.disabled=false;el.textContent='Скачать PDF';toast('Не получилось сделать PDF, проверьте интернет.');});}
+    else if(a==='logpdf'){el.disabled=true;el.textContent='Готовлю PDF…';api('report_pdf',pdfWant()).then(r=>{el.disabled=false;el.textContent='Скачать PDF';pdfGot(r,'PDF сохранён на Google Диске в папке с резервными копиями.',false,el);}).catch(()=>{el.disabled=false;el.textContent='Скачать PDF';toast('Не получилось сделать PDF, проверьте интернет.');});}
     else if(a==='backups')openBackups();
     else if(a==='backupnow'){el.disabled=true;api('backup_now').then(r=>{toast(r.name?'Копия сохранена.':'Готово.');openBackups();}).catch(()=>{el.disabled=false;toast('Не получилось, проверьте интернет.');});}
     else if(a==='todoedit'){todoEdit=!todoEdit;render();}
