@@ -1303,10 +1303,25 @@ function buildReport(){
   const tl=st.cfg.todoMode==='manual'?st.tasks.slice():st.tasks.slice().sort((a,b)=>(taskDue(a)||'9')<(taskDue(b)||'9')?-1:1);const dn=st.tasks.filter(x=>x.done).length;
   h+='<h2>Чек-лист · выполнено '+dn+' из '+st.tasks.length+'</h2><table><tr><th></th><th>Задача</th><th>Срок</th></tr>'+tl.map(x=>{const du=taskDue(x),dd=daysTo(du);return row([x.done?'<span class="ok">✓</span>':'☐',(x.done?'<span class="m">':'')+e(x.t)+(x.done?'</span>':''),du?e(fmtD(du))+(!x.done&&dd!=null&&dd<0?' <span class="bad">просрочено</span>':''):''])}).join('')+'</table>';
   return h+'</body></html>';}
+/* Как отдать готовый PDF. В Telegram ссылка на Диск открывает только просмотр, поэтому бот присылает файл в чат,
+   откуда его можно переслать. В браузере сервер отдаёт сам файл — его можно «Поделиться» или «Скачать».
+   Старый сервер (v6) не умеет ни того ни другого — тогда, как раньше, открывается ссылка на Диск. */
+const pdfWant=()=>TGA?{send:1}:{b64:1};
+function pdfGot(r,savedMsg,again){
+  if(r.sent){toast('PDF отправлен вам в чат с ботом — оттуда его можно переслать или сохранить.',SY.bot?'Открыть чат':'',()=>openUrl('https://t.me/'+SY.bot));return;}
+  if(TGA&&r.sendErr==='no_chat'&&r.id&&!again&&TGA.requestWriteAccess){
+    TGA.requestWriteAccess(ok=>{if(!ok){openUrl(r.url);toast('Без разрешения бот не может прислать файл. Открываю PDF на Google Диске.');return;}
+      api('pdf_send',{id:r.id,send:1}).then(r2=>pdfGot(r2,savedMsg,true)).catch(()=>{openUrl(r.url);toast(savedMsg);});});return;}
+  if(r.data){let f;try{const b=atob(r.data),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);f=new File([u],r.name||'Свадьба.pdf',{type:'application/pdf'});}catch(e){}
+    if(f){const sh=!!(navigator.canShare&&navigator.canShare({files:[f]}));toast('PDF готов.',sh?'Поделиться':'Скачать',()=>pdfOut(f,sh));return;}}
+  if(r.url)openUrl(r.url);toast(savedMsg);}
+function pdfOut(f,sh){
+  const dl=()=>{const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);};
+  if(sh)navigator.share({files:[f],title:f.name}).catch(e=>{if(!e||e.name!=='AbortError')dl();});else dl();}
 function exportPDF(btn){
   const html=buildReport();const nm='Свадьба '+[st.cfg.n1,st.cfg.n2].filter(Boolean).join(' и ');
   if(SY.ready&&SY.owner){if(btn){btn.disabled=true;btn.dataset.lbl=btn.textContent;btn.textContent='Готовлю PDF…';}
-    api('pdf',{html,name:nm}).then(r=>{openUrl(r.url);toast('PDF готов и сохранён на Google Диске в папке «Свадьба — резервные копии».');})
+    api('pdf',Object.assign({html,name:nm},pdfWant())).then(r=>pdfGot(r,'PDF готов и сохранён на Google Диске в папке «Свадьба — резервные копии».'))
       .catch(e=>toast(e.code==='bad_op'?'Обновите скрипт на Google, чтобы сделать PDF.':'Не получилось сделать PDF, проверьте интернет.'))
       .finally(()=>{if(btn){btn.disabled=false;btn.textContent=btn.dataset.lbl;}});return;}
   if(!TGA){const w=window.open('','_blank');if(w){w.document.write(html.replace('</body>','<script>setTimeout(()=>print(),400)<\/script></body>'));w.document.close();return;}}
@@ -1380,7 +1395,7 @@ document.addEventListener('click',e=>{
     else if(a==='trash')openTrash();
     else if(a==='changelog')openLog();
     else if(a==='pdfall')exportPDF(el);
-    else if(a==='logpdf'){el.disabled=true;el.textContent='Готовлю PDF…';api('report_pdf').then(r=>{el.disabled=false;el.textContent='Скачать PDF';openUrl(r.url);toast('PDF сохранён на Google Диске в папке с резервными копиями.');}).catch(()=>{el.disabled=false;el.textContent='Скачать PDF';toast('Не получилось сделать PDF, проверьте интернет.');});}
+    else if(a==='logpdf'){el.disabled=true;el.textContent='Готовлю PDF…';api('report_pdf',pdfWant()).then(r=>{el.disabled=false;el.textContent='Скачать PDF';pdfGot(r,'PDF сохранён на Google Диске в папке с резервными копиями.');}).catch(()=>{el.disabled=false;el.textContent='Скачать PDF';toast('Не получилось сделать PDF, проверьте интернет.');});}
     else if(a==='backups')openBackups();
     else if(a==='backupnow'){el.disabled=true;api('backup_now').then(r=>{toast(r.name?'Копия сохранена.':'Готово.');openBackups();}).catch(()=>{el.disabled=false;toast('Не получилось, проверьте интернет.');});}
     else if(a==='todoedit'){todoEdit=!todoEdit;render();}
